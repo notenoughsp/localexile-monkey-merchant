@@ -1,6 +1,6 @@
 diff --git a/Modules/Core/Game/Item/FusionOrb.cs b/Modules/Core/Game/Item/FusionOrb.cs
 new file mode 100644
-index 000000000..938ef4330
+index 000000000..e4e47ccd2
 --- /dev/null
 +++ b/Modules/Core/Game/Item/FusionOrb.cs
 @@ -0,0 +1,45 @@
@@ -19,7 +19,7 @@ index 000000000..938ef4330
 +        await Send(player, InstanceChat.ChatLine(text), $"0x0017 \"{text}\"");
 +
 +    static async Task UseFusionOrb(Player player, PlayerInventories items, AccountStash stash, ItemMoves.Spot usedSpot,
-+        ItemMoves.Spot targetSpot, InventoryItem target, string name)
++        ItemMoves.Spot targetSpot, InventoryItem target, string name, uint currencyTypeHash)
 +    {
 +        if (target.Item.Rarity != ItemRarity.Unique || target.Item.Corrupted || target.Item.Mirrored
 +            || targetSpot.Tab is not null || targetSpot.Row != PlayerInventories.MainInventory)
@@ -41,7 +41,7 @@ index 000000000..938ef4330
 +        Item baseItem = firstIsBase ? first.Item : target.Item, other = firstIsBase ? target.Item : first.Item;
 +        var seen = baseItem.Mods.Select(m => (m.Section, m.Hash)).ToHashSet();
 +        var merged = baseItem with { Mods = [.. baseItem.Mods, .. other.Mods.Where(m => seen.Add((m.Section, m.Hash)))] };
-+        if (await CommitUse(player, items, stash, usedSpot, targetSpot, name, merged, null) is null) return;
++        if (await CommitUse(player, items, stash, usedSpot, targetSpot, currencyTypeHash, name, merged, null) is null) return;
 +        pending.Value = 0;
 +        if (items.Remove(PlayerInventories.MainInventory, first.Id) is not null)
 +            await Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(PlayerInventories.MainInventory),
@@ -50,14 +50,14 @@ index 000000000..938ef4330
 +    }
 +}
 diff --git a/Modules/Core/Game/Item/Items.cs b/Modules/Core/Game/Item/Items.cs
-index 63a3bfa08..1d481658b 100644
+index 63a3bfa08..c3a8e8c2c 100644
 --- a/Modules/Core/Game/Item/Items.cs
 +++ b/Modules/Core/Game/Item/Items.cs
 @@ -2226,6 +2226,7 @@ public static partial class Game
              return;
          }
          var type = ItemsFor(player).ByHash(used.Item.TypeHash);
-+        if (type?.Id == FusionOrbId) { await UseFusionOrb(player, items, stash, usedSpot, targetSpot, target, type.Name); return; }
++        if (type?.Id == FusionOrbId) { await UseFusionOrb(player, items, stash, usedSpot, targetSpot, target, type.Name, used.Item.TypeHash); return; }
          // A worn item (equipment, the flask bar, jewels in the passive tree) takes only quality and flask enchant
          // currency: the others' client validators refuse it with ItemErrorItemEquipped, and the client still sends 0x71
          // for one, so the server refuses it too, before anything is spent.
