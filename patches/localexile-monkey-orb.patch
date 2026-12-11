@@ -1,0 +1,143 @@
+diff --git a/Modules/Core/Game/Item/FusionOrb.cs b/Modules/Core/Game/Item/FusionOrb.cs
+new file mode 100644
+index 0000000..938ef43
+--- /dev/null
++++ b/Modules/Core/Game/Item/FusionOrb.cs
+@@ -0,0 +1,45 @@
++using System.Runtime.CompilerServices;
++using GameServer.Core.Protocol.Instance;
++
++public static partial class Game
++{
++    // Local mod: the Orb of Amalgamation (a real new item type, appended to the client data by modtools/build_items.py) fuses two unique
++    // items of the main inventory. First use on a unique remembers it (nothing is spent), second use on another unique
++    // turns the second into the first/second base (random) with the mods of both, and removes the first one.
++    public const string FusionOrbId = "Metadata/Items/Currency/CurrencyAmalgamation";
++    static readonly ConditionalWeakTable<Player, StrongBox<uint>> FusionPending = new();
++
++    static async Task SayLine(Player player, string text) =>
++        await Send(player, InstanceChat.ChatLine(text), $"0x0017 \"{text}\"");
++
++    static async Task UseFusionOrb(Player player, PlayerInventories items, AccountStash stash, ItemMoves.Spot usedSpot,
++        ItemMoves.Spot targetSpot, InventoryItem target, string name)
++    {
++        if (target.Item.Rarity != ItemRarity.Unique || target.Item.Corrupted || target.Item.Mirrored
++            || targetSpot.Tab is not null || targetSpot.Row != PlayerInventories.MainInventory)
++        {
++            await SayLine(player, $"{name}: works only on uncorrupted unique items in your inventory.");
++            return;
++        }
++        var pending = FusionPending.GetValue(player, _ => new StrongBox<uint>(0));
++        var first = pending.Value == 0 || pending.Value == target.Id ? null
++            : items.Items(PlayerInventories.MainInventory).FirstOrDefault(i => i.Id == pending.Value);
++        if (first is null)
++        {
++            pending.Value = target.Id;
++            await SayLine(player, $"{name}: first item chosen. Use the orb again on the second unique item.");
++            return;
++        }
++        var random = AreaRng(player);
++        bool firstIsBase = random.Next(2) == 0;
++        Item baseItem = firstIsBase ? first.Item : target.Item, other = firstIsBase ? target.Item : first.Item;
++        var seen = baseItem.Mods.Select(m => (m.Section, m.Hash)).ToHashSet();
++        var merged = baseItem with { Mods = [.. baseItem.Mods, .. other.Mods.Where(m => seen.Add((m.Section, m.Hash)))] };
++        if (await CommitUse(player, items, stash, usedSpot, targetSpot, name, merged, null) is null) return;
++        pending.Value = 0;
++        if (items.Remove(PlayerInventories.MainInventory, first.Id) is not null)
++            await Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(PlayerInventories.MainInventory),
++                items.NextRevision(PlayerInventories.MainInventory), [first.Id], []), "0x00bf fused item removed");
++        await SayLine(player, $"{name}: the two items are fused.");
++    }
++}
+diff --git a/Modules/Core/Game/Item/Items.cs b/Modules/Core/Game/Item/Items.cs
+index 89f006d..d8601ba 100644
+--- a/Modules/Core/Game/Item/Items.cs
++++ b/Modules/Core/Game/Item/Items.cs
+@@ -2010,6 +2010,7 @@ public static partial class Game
+             await SendItemError(player, stateError);
+             return;
+         }
++        if (type?.Id == FusionOrbId) { await UseFusionOrb(player, items, stash, usedSpot, targetSpot, target, type.Name); return; }
+         if (GameEvents.FirstCurrencyRefusal(player, target.Item, used.Item.TypeHash) is { } refusal)
+         {
+             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0071 use {type?.Name ?? "item"} on item {use.TargetId}: refused, {refusal}{where}");
+diff --git a/Modules/Core/Game/NPC/Npcs.cs b/Modules/Core/Game/NPC/Npcs.cs
+index 8c46afa..6007367 100644
+--- a/Modules/Core/Game/NPC/Npcs.cs
++++ b/Modules/Core/Game/NPC/Npcs.cs
+@@ -44,6 +44,13 @@ public static partial class Game
+         if (player.Layout.Id == "1_4_town")
+             placements = [.. placements, new("Metadata/NPC/League/Delve/DelveMiner", 352, 618, 280 * MathF.PI / 180)];
+         foreach (var note in notes) Console.WriteLine($"[gateway] {player.Connection.Remote} npcs: {note}");
++        // Local mod: the monkey merchant stands in every hideout, a few cells from where you arrive.
++        if (furniture is not null)
++        {
++            var spot = player.Layout.Near((player.Layout.SpawnX + 6, player.Layout.SpawnY + 4));
++            placements = [.. placements, new("Metadata/NPC/Hideout/MonkeyMerchant", spot.X, spot.Y, 3.5f) { FromRoom = true }];
++        }
++        foreach (var note in notes) Console.WriteLine($"[gateway] {player.Connection.Remote} npcs: {note}");
+         if (placements.Count == 0 || Environment.GetEnvironmentVariable("Game_NPCS") == "0") return;
+         if (Npcs.Error is { } error) { Console.WriteLine($"[gateway] {player.Connection.Remote} npcs: {error}"); return; }
+         if (StashCatalog.FromArrival(player.Layout.Hash))
+diff --git a/Modules/Core/NPC/Vendors/VendorsFeature.cs b/Modules/Core/NPC/Vendors/VendorsFeature.cs
+index 69790c5..34ff2a9 100644
+--- a/Modules/Core/NPC/Vendors/VendorsFeature.cs
++++ b/Modules/Core/NPC/Vendors/VendorsFeature.cs
+@@ -401,6 +401,26 @@ static class VendorsFeature
+             $"0x00b8 open the sell window with {npc.Npc.Name} (offers {mine}, {theirs})");
+     }
+ 
++    // Local mod: the monkey merchant of the hideout (modtools build_items.py adds its NPC to the client data). A normal shop with
++    // real items and fixed gold prices: the new Orb of Amalgamation (a full stack) and the two aura/regen jewels.
++    internal const string MonkeyNpc = "Metadata/NPC/Hideout/MonkeyMerchant";
++    internal static VendorStock.Window? MonkeyWindow(Player player)
++    {
++        var catalog = ItemsFor(player);
++        if (catalog.Find(ItemDrops.GoldId) is not { } gold) return null;
++        var random = new Random();
++        var wares = new List<(Item Item, uint Price)>();
++        if (catalog.ById("Metadata/Items/Currency/CurrencyAmalgamation") is { } orb)
++            wares.Add((ItemCatalog.Create(orb, null, null, random, null) with { StackSize = (ushort)Math.Max(1, (int)orb.MaxStack) }, 1));
++        foreach (string name in new[] { "Loved by the Sun", "Ashes of the Sun" })
++            if (UniquesFor(player).Create(name, random) is { } jewel) wares.Add((jewel, 10));
++        var inventory = ItemsOf(player);
++        var placed = new List<InventoryItem>();
++        for (int i = 0; i < wares.Count; i++)
++            placed.Add(new(inventory.NewItemId(), (byte)i, 0, wares[i].Item with { Price = [(gold.Hash, wares[i].Price)] }));
++        return new([new("Wares", placed)], "", []);
++    }
++
+     // Purchase Items: the NPC's stock as one shop tab (S→C 0xc0, inventory manager 1), then S→C 0x8c opens the buy window on it.
+     // Gamble for Items: the gamble window's tabs (Gambling.Window), opened as the black market (window kind 10).
+     internal static async Task OpenGamble(Player player, uint npcObject, SpawnedNpc npc)
+diff --git a/Modules/Core/NPC/Vendors/VendorsModule.cs b/Modules/Core/NPC/Vendors/VendorsModule.cs
+index a3c24af..158903f 100644
+--- a/Modules/Core/NPC/Vendors/VendorsModule.cs
++++ b/Modules/Core/NPC/Vendors/VendorsModule.cs
+@@ -60,7 +60,8 @@ public sealed class VendorsModule : IModule
+             SpawnedNpc? npc;
+             lock (player.Npcs) npc = player.Npcs.GetValueOrDefault(player.TalkingTo);
+             if (npc is null) return false;
+-            if (talk.Category == "BuyItems" && Gambling.Gambles(npc.Npc.Id)) await OpenGamble(player, player.TalkingTo, npc);
++            if (talk.Category == "BuyItems" && npc.Npc.Id == MonkeyNpc) { if (MonkeyWindow(player) is { } monkeyWares) await OpenNpcShop(player, player.TalkingTo, npc, monkeyWares); }
++            else if (talk.Category == "BuyItems" && Gambling.Gambles(npc.Npc.Id)) await OpenGamble(player, player.TalkingTo, npc);
+             else if (talk.Category == "BuyItems") await OpenNpcShop(player, player.TalkingTo, npc);
+             else if (talk.Category == "SellItems") await OpenNpcSale(player, npc);
+             else return false;
+diff --git a/src/GameServer.Data/Ggpk/ClientFiles.cs b/src/GameServer.Data/Ggpk/ClientFiles.cs
+index e69eccd..6edd55c 100644
+--- a/src/GameServer.Data/Ggpk/ClientFiles.cs
++++ b/src/GameServer.Data/Ggpk/ClientFiles.cs
+@@ -49,7 +49,11 @@ public static class ClientFiles
+         if (Resolve(location) is not { } found)
+             return $"{location} has neither {Ggpk} (the standalone client) nor {Index} (the Steam client)";
+         if (found.Layout == ClientLayout.Standalone) return null;
+-        using var index = OpenShared(Loose(found.Path, Index));
++        // Local patch: a client carrying modtools' ModPatch bundle has a rewritten index; its original sits beside it as
++        // _.index.bin.orig, and that file decides which build this is.
++        string indexFile = Loose(found.Path, Index);
++        if (File.Exists(indexFile + ".orig") && File.Exists(Loose(found.Path, "Bundles2/ModPatch.bundle.bin"))) indexFile += ".orig";
++        using var index = OpenShared(indexFile);
+         steamIndex = Convert.ToHexString(SHA256.HashData(index)).ToLowerInvariant();
+         if (ClientBuilds.WithSteamIndex(steamIndex).Any()) return null;
+         string known = ClientBuilds.Describe(ClientBuilds.Allowed.Where(b => b.SteamIndexSha256 is not null));
