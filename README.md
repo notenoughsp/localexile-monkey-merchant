@@ -22,7 +22,7 @@ tooling that lets you **append your own items, currencies and NPCs to the client
 * `modtools/` : the **client data patcher** (Python 3 + Pillow). Appends rows to the client's `.datc64` tables and files to the
   game by writing one extra bundle (`ModPatch.bundle.bin`) and a rewritten index. It also writes the same rows into the
   server's `client.db`. Define new things in `build.py` (`CURRENCIES`, `NPCS`), run it, done.
-* `patches/localexile-monkey-orb.patch` : the small server patch for LocalExile (tag `v0.7.0-beta`): the currency effect,
+* `patches/localexile-monkey-orb.patch` : the small server patch for LocalExile (`v0.7.3-beta`, commit 804d5c4): the currency effect,
   the NPC placement and shop, and the launcher check (see below).
 * `mod/MonkeyJewels/` : a LocalExile script mod that registers the two jewels.
 * `docs/HOW-IT-WORKS.md` : the hard-won rules (hashes, block header, icon format, ...). Read this before building your own.
@@ -58,7 +58,7 @@ Open `modtools/build.py`.
 
 ## Status
 
-Works on LocalExile 3.29.3c (tested by the author in game). Every client data change is append-only; nothing existing is edited.
+Works on LocalExile 0.7.3-beta with the 3.29.3c client (tested by the author in game). Every client data change is append-only; nothing existing is edited.
 Use at your own risk, keep your backups.
 
 ## License

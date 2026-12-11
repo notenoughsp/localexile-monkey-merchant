@@ -1,6 +1,6 @@
 diff --git a/Modules/Core/Game/Item/FusionOrb.cs b/Modules/Core/Game/Item/FusionOrb.cs
 new file mode 100644
-index 0000000..938ef43
+index 000000000..938ef4330
 --- /dev/null
 +++ b/Modules/Core/Game/Item/FusionOrb.cs
 @@ -0,0 +1,45 @@
@@ -50,19 +50,19 @@ index 0000000..938ef43
 +    }
 +}
 diff --git a/Modules/Core/Game/Item/Items.cs b/Modules/Core/Game/Item/Items.cs
-index 89f006d..d8601ba 100644
+index 63a3bfa08..1d481658b 100644
 --- a/Modules/Core/Game/Item/Items.cs
 +++ b/Modules/Core/Game/Item/Items.cs
-@@ -2010,6 +2010,7 @@ public static partial class Game
-             await SendItemError(player, stateError);
+@@ -2226,6 +2226,7 @@ public static partial class Game
              return;
          }
+         var type = ItemsFor(player).ByHash(used.Item.TypeHash);
 +        if (type?.Id == FusionOrbId) { await UseFusionOrb(player, items, stash, usedSpot, targetSpot, target, type.Name); return; }
-         if (GameEvents.FirstCurrencyRefusal(player, target.Item, used.Item.TypeHash) is { } refusal)
-         {
-             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0071 use {type?.Name ?? "item"} on item {use.TargetId}: refused, {refusal}{where}");
+         // A worn item (equipment, the flask bar, jewels in the passive tree) takes only quality and flask enchant
+         // currency: the others' client validators refuse it with ItemErrorItemEquipped, and the client still sends 0x71
+         // for one, so the server refuses it too, before anything is spent.
 diff --git a/Modules/Core/Game/NPC/Npcs.cs b/Modules/Core/Game/NPC/Npcs.cs
-index 8c46afa..6007367 100644
+index 17be0ec3a..fa479062f 100644
 --- a/Modules/Core/Game/NPC/Npcs.cs
 +++ b/Modules/Core/Game/NPC/Npcs.cs
 @@ -44,6 +44,13 @@ public static partial class Game
@@ -80,11 +80,11 @@ index 8c46afa..6007367 100644
          if (Npcs.Error is { } error) { Console.WriteLine($"[gateway] {player.Connection.Remote} npcs: {error}"); return; }
          if (StashCatalog.FromArrival(player.Layout.Hash))
 diff --git a/Modules/Core/NPC/Vendors/VendorsFeature.cs b/Modules/Core/NPC/Vendors/VendorsFeature.cs
-index 69790c5..34ff2a9 100644
+index 6861ff0f1..fd6b153d8 100644
 --- a/Modules/Core/NPC/Vendors/VendorsFeature.cs
 +++ b/Modules/Core/NPC/Vendors/VendorsFeature.cs
-@@ -401,6 +401,26 @@ static class VendorsFeature
-             $"0x00b8 open the sell window with {npc.Npc.Name} (offers {mine}, {theirs})");
+@@ -434,6 +434,26 @@ static class VendorsFeature
+             $"0x00b8 open the sell window with {npc.Npc.Name} (offers {mine}, {theirs}, visuals {visualsRow})");
      }
  
 +    // Local mod: the monkey merchant of the hideout (modtools build_items.py adds its NPC to the client data). A normal shop with
@@ -111,10 +111,10 @@ index 69790c5..34ff2a9 100644
      // Gamble for Items: the gamble window's tabs (Gambling.Window), opened as the black market (window kind 10).
      internal static async Task OpenGamble(Player player, uint npcObject, SpawnedNpc npc)
 diff --git a/Modules/Core/NPC/Vendors/VendorsModule.cs b/Modules/Core/NPC/Vendors/VendorsModule.cs
-index a3c24af..158903f 100644
+index 628d16963..29df78240 100644
 --- a/Modules/Core/NPC/Vendors/VendorsModule.cs
 +++ b/Modules/Core/NPC/Vendors/VendorsModule.cs
-@@ -60,7 +60,8 @@ public sealed class VendorsModule : IModule
+@@ -41,7 +41,8 @@ public sealed class VendorsModule : IModule
              SpawnedNpc? npc;
              lock (player.Npcs) npc = player.Npcs.GetValueOrDefault(player.TalkingTo);
              if (npc is null) return false;
@@ -125,7 +125,7 @@ index a3c24af..158903f 100644
              else if (talk.Category == "SellItems") await OpenNpcSale(player, npc);
              else return false;
 diff --git a/src/GameServer.Data/Ggpk/ClientFiles.cs b/src/GameServer.Data/Ggpk/ClientFiles.cs
-index e69eccd..6edd55c 100644
+index e69eccd45..6edd55c7d 100644
 --- a/src/GameServer.Data/Ggpk/ClientFiles.cs
 +++ b/src/GameServer.Data/Ggpk/ClientFiles.cs
 @@ -49,7 +49,11 @@ public static class ClientFiles
